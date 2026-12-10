@@ -82,12 +82,14 @@ EPC_LIGHTING_MODE = 0xB6
 EPC_COVER_OPEN_CLOSE = 0xE0
 EPC_COVER_POSITION = 0xE1
 EPC_COVER_ANGLE = 0xE2
+EPC_COVER_SELECTIVE_OPENING = 0xE9
 EPC_COVER_OPEN_CLOSED_STATUS = 0xEA
 
 # Class-specific EPCs used by the lock platform.
 EPC_LOCK_SETTING_1 = 0xE0
 EPC_LOCK_SETTING_2 = 0xE1
 EPC_LOCK_ALARM_STATUS = 0xE5
+EPC_COVER_LOCK = 0xE5
 
 # Class-specific EPCs used by the power distribution board metering
 # (branch circuit) collection sensor projections. 0xD0-0xEF (legacy fixed
@@ -101,6 +103,14 @@ EPC_UNIT_FOR_CUMULATIVE_ELECTRIC_ENERGY = 0xC2
 
 # EPCs owned by dedicated platform entities and excluded from generic platforms
 # (sensor/binary_sensor/select/switch) to avoid duplicate entities.
+_COVER_EPCS = frozenset(
+    {
+        EPC_COVER_OPEN_CLOSE,
+        EPC_COVER_POSITION,
+        EPC_COVER_SELECTIVE_OPENING,
+        EPC_COVER_OPEN_CLOSED_STATUS,
+    }
+)
 DEDICATED_PLATFORM_EPCS: dict[int, frozenset[int]] = {
     DeviceClass.HOME_AIR_CONDITIONER: frozenset(
         {
@@ -140,26 +150,15 @@ DEDICATED_PLATFORM_EPCS: dict[int, frozenset[int]] = {
     DeviceClass.ELECTRIC_LOCK: frozenset(
         {
             EPC_LOCK_SETTING_1,
-            EPC_LOCK_SETTING_2,
             EPC_LOCK_ALARM_STATUS,
         }
     ),
-    DeviceClass.ELECTRIC_BLIND_SHADE: frozenset(
-        {
-            EPC_COVER_OPEN_CLOSE,
-            EPC_COVER_POSITION,
-            EPC_COVER_ANGLE,
-            EPC_COVER_OPEN_CLOSED_STATUS,
-        }
-    ),
-    DeviceClass.ELECTRIC_RAIN_DOOR: frozenset(
-        {
-            EPC_COVER_OPEN_CLOSE,
-            EPC_COVER_POSITION,
-            EPC_COVER_ANGLE,
-            EPC_COVER_OPEN_CLOSED_STATUS,
-        }
-    ),
+    DeviceClass.ELECTRIC_BLIND_SHADE: _COVER_EPCS | {EPC_COVER_ANGLE},
+    DeviceClass.ELECTRIC_SHUTTER: _COVER_EPCS | {EPC_COVER_ANGLE},
+    DeviceClass.ELECTRIC_RAIN_DOOR: _COVER_EPCS | {EPC_COVER_ANGLE},
+    DeviceClass.ELECTRIC_GATE: _COVER_EPCS,
+    DeviceClass.ELECTRIC_WINDOW: _COVER_EPCS,
+    DeviceClass.ELECTRIC_ENTRANCE_DOOR: _COVER_EPCS,
     DeviceClass.MONO_FUNCTIONAL_LIGHTING: frozenset(
         {
             EPC_OPERATION_STATUS,
