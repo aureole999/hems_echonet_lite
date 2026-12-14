@@ -26,11 +26,26 @@ Included profiles:
 - Toshiba home air conditioner (0x0130): fan labels, target humidity,
   Home/Away power-saving presets, and outdoor-temperature suppression.
 
+## Resilient polling
+
+`custom_components/echonet_lite/quirks/poller.py` wraps `pyhems.PropertyPoller`
+for lossy 2.4 GHz Wi-Fi appliances (such as 802.11 Power Save air conditioners):
+
+- short per-attempt UDP timeouts (5 s default, scaling up for slower devices)
+  with up to 2 retries per poll cycle so transient packet loss does not block
+  the per-node request queue for 60 s or flap entities;
+- 3 consecutive failed poll cycles required before marking a device unavailable
+  or starting exponential backoff (capped at 300 s);
+- staggered scheduling across and within ticks to avoid synchronized ARP/UDP
+  bursts;
+- immediate availability recovery on incoming device frames and prompt
+  re-polling when a device announces its instance list.
+
 ## What differs from upstream
 
 | Area | Fork files | Upstream files touched |
 |---|---|---|
-| Quirk definitions and behavior | `quirks/` | one-line hooks in `catalog.py`, `entity.py`, `climate.py`, `sensor.py`, `switch.py`, `water_heater.py` |
+| Quirk definitions and behavior | `quirks/` | one-line hooks in `__init__.py`, `catalog.py`, `entity.py`, `climate.py`, `sensor.py`, `switch.py`, `water_heater.py` |
 | Translations | `quirks/devices.json`, `quirks/translations/` | none (merged at build time) |
 | Release | `.github/workflows/fork-*.yml`, `scripts/fork_build.py` | entries in `.github/workflows/actions.lock` |
 | Branding | | `name`, `codeowners` and URLs in `manifest.json`, `name` in `hacs.json` |

@@ -20,6 +20,7 @@ from .const import (
     RUNTIME_MONITOR_MAX_SILENCE,
 )
 from .coordinator import EchonetLiteCoordinator
+from .quirks.poller import quirk_poller
 from .runtime import (
     EchonetLiteConfigEntry,
     RuntimeController,
@@ -123,8 +124,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EchonetLiteConfigEntry) 
         device_manager.subscribe(issue_monitor.async_handle_device_manager_event)
     )
 
-    property_poller = PropertyPoller(
+    property_poller = quirk_poller(PropertyPoller)(
         device_manager,
+        client=client,
         poll_interval=DEFAULT_POLL_INTERVAL,
         fast_poll_interval=DEFAULT_FAST_POLL_INTERVAL,
     )

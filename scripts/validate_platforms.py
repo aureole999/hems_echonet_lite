@@ -242,6 +242,37 @@ assert c.device_manager.set_properties.call_args.kwargs["properties"][0].edt == 
 sw._clear_pending_state(None)
 assert sw.is_on is False
 print("Floor heater: optimistic settle window pass")
+
+# Resilient poller wraps pyhems.PropertyPoller with retries, threshold and stagger.
+from pyhems import DeviceManager, ESV, GetResponse, PropertyPoller
+
+from custom_components.echonet_lite.quirks.poller import quirk_poller
+
+Poller = quirk_poller(PropertyPoller)
+assert issubclass(Poller, PropertyPoller)
+dm = DeviceManager(
+    client=SimpleNamespace(
+        subscribe=lambda cb: lambda: None,
+        get_observed_batch_capacity=lambda _node_id, _eoj: None,
+    ),
+    monitored_epcs={},
+)
+ac = node(0x0130, 0x000069, properties={0xBA: b"\x32"})
+ac.poll_epcs = frozenset({0xBA})
+dm.data[ac.device_key] = ac
+dm.record_poll_success(ac.device_key)
+dm.poll_device = AsyncMock(
+    side_effect=[None, GetResponse(esv=ESV.GET_RES, properties=(), latency=0.1)]
+)
+poller = Poller(dm, retry_delay=0.0, failure_threshold=3)
+asyncio.run(poller._run_cycle(ac.device_key, (0xBA,)))
+assert dm.poll_device.await_count == 2
+assert dm.is_device_polling_available(ac.device_key) is True
+dm.poll_device = AsyncMock(return_value=None)
+asyncio.run(poller._run_cycle(ac.device_key, (0xBA,)))
+assert dm.is_device_polling_available(ac.device_key) is True
+assert poller.get_device_stats(ac.device_key).consecutive_failures == 1
+print("Resilient poller: retry and failure threshold pass")
 from importlib.metadata import version
 
 print(
