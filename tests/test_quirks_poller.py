@@ -31,10 +31,12 @@ from custom_components.echonet_lite.quirks.poller import (
 
 
 class _FakeClient:
-    """Minimal HemsClient stand-in supporting subscribe/dispatch."""
+    """Minimal HemsClient stand-in supporting subscribe/dispatch/probes."""
 
     def __init__(self) -> None:
         self.callbacks: list[Callable[[RuntimeEvent], None]] = []
+        self.initial_probes = 0
+        self.periodic_probes = 0
 
     def subscribe(self, callback: Callable[[RuntimeEvent], None]) -> Callable[[], None]:
         self.callbacks.append(callback)
@@ -51,6 +53,14 @@ class _FakeClient:
 
     def get_observed_batch_capacity(self, _node_id: str, _eoj: EOJ) -> int | None:
         return None
+
+    def probe_initial_nodes(self) -> bool:
+        self.initial_probes += 1
+        return True
+
+    def probe_nodes(self) -> bool:
+        self.periodic_probes += 1
+        return True
 
 
 def _make_node(
@@ -386,3 +396,26 @@ async def test_runtime_frame_restores_availability_and_instance_list_prompts_rep
         poller.stop()
 
     assert client.callbacks == []
+
+
+async def test_startup_and_periodic_discovery_probes_and_cancels_cleanly() -> None:
+    """Poller runs extra startup probes and periodic probes, then cancels on stop."""
+    manager, client = _make_manager()
+    poller = ResilientPropertyPoller(
+        manager,
+        client=client,  # type: ignore[arg-type]
+        startup_discovery_delays=(0.01, 0.02, 0.03),
+        discovery_interval=0.02,
+    )
+    poller.start()
+    try:
+        await asyncio.sleep(0.08)
+        assert client.initial_probes == 3
+        assert client.periodic_probes >= 1
+    finally:
+        task = poller._discovery_task
+        poller.stop()
+        assert poller._discovery_task is None
+        if task is not None:
+            await asyncio.sleep(0)
+            assert task.cancelled() or task.done()

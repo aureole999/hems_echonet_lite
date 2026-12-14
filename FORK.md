@@ -39,7 +39,10 @@ for lossy 2.4 GHz Wi-Fi appliances (such as 802.11 Power Save air conditioners):
 - staggered scheduling across and within ticks to avoid synchronized ARP/UDP
   bursts;
 - immediate availability recovery on incoming device frames and prompt
-  re-polling when a device announces its instance list.
+  re-polling when a device announces its instance list;
+- extra startup multicast discovery probes (5 s, 15 s, 45 s) and 5-minute
+  periodic discovery so sleeping Wi-Fi appliances are not left undiscovered for
+  an hour after a Home Assistant restart.
 
 ## What differs from upstream
 

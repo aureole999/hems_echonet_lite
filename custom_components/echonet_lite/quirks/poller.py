@@ -18,7 +18,10 @@ This module wraps ``PropertyPoller`` with:
 - staggered scheduling across ticks and within ticks to avoid thundering-herd
   ARP/UDP bursts;
 - immediate recovery on incoming frames from the device, and prompt re-polling
-  when a node announces its instance list after reconnecting.
+  when a node announces its instance list after reconnecting;
+- extra startup multicast discovery probes and a shorter periodic discovery
+  interval (5 minutes vs pyhems's 1 hour) so sleeping Wi-Fi devices that miss
+  a startup multicast frame are not stuck undiscovered for an hour.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, override
 
 from pyhems import (
@@ -68,6 +71,15 @@ DEFAULT_FAILURE_THRESHOLD = 3
 DEFAULT_MAX_INTERVAL = 300.0
 # Delay between multiple devices that happen to become due on the same tick.
 DEFAULT_INTRA_TICK_STAGGER = 0.5
+# Extra startup multicast discovery delays (seconds after poller start).
+# Complements pyhems's built-in t=0s and t=30s probes so Wi-Fi Power Save
+# devices that miss unacknowledged multicast frames are still discovered
+# within the first minute after Home Assistant starts.
+DEFAULT_STARTUP_DISCOVERY_DELAYS: tuple[float, ...] = (5.0, 15.0, 45.0)
+# Recurring multicast discovery interval (seconds). Shorter than pyhems's
+# 1-hour default so devices that missed startup or power-cycled later are
+# picked up promptly.
+DEFAULT_DISCOVERY_INTERVAL = 300.0
 
 
 class ResilientPollerMixin:
@@ -89,6 +101,8 @@ class ResilientPollerMixin:
         failure_threshold: int = DEFAULT_FAILURE_THRESHOLD,
         stagger: bool = True,
         intra_tick_stagger: float = DEFAULT_INTRA_TICK_STAGGER,
+        startup_discovery_delays: Sequence[float] = DEFAULT_STARTUP_DISCOVERY_DELAYS,
+        discovery_interval: float | None = DEFAULT_DISCOVERY_INTERVAL,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         """Initialize the resilient poller."""
@@ -107,27 +121,80 @@ class ResilientPollerMixin:
         self._failure_threshold = max(1, int(failure_threshold))
         self._stagger = bool(stagger)
         self._intra_tick_stagger = max(0.0, float(intra_tick_stagger))
+        self._startup_discovery_delays = tuple(
+            sorted(max(0.0, float(delay)) for delay in startup_discovery_delays)
+        )
+        self._discovery_interval = (
+            None if discovery_interval is None else max(0.01, float(discovery_interval))
+        )
         self._monotonic = monotonic
         self._unsubscribe_client: Callable[[], None] | None = None
+        self._discovery_task: asyncio.Task[None] | None = None
         self._next_slot = 0
         self._assigned_slots: dict[str, int] = {}
 
     def start(self) -> None:
-        """Subscribe to runtime events (if provided) and start the poll loop."""
-        if self._client is not None and self._unsubscribe_client is None:
-            self._unsubscribe_client = self._client.subscribe(
-                self._handle_runtime_event
-            )
+        """Subscribe to runtime events (if provided) and start polling/discovery."""
+        if self._client is not None:
+            if self._unsubscribe_client is None:
+                self._unsubscribe_client = self._client.subscribe(
+                    self._handle_runtime_event
+                )
+            if self._discovery_task is None and (
+                self._startup_discovery_delays or self._discovery_interval is not None
+            ):
+                self._discovery_task = asyncio.get_running_loop().create_task(
+                    self._discovery_loop(), name="pyhems_resilient_discovery"
+                )
         super().start()  # type: ignore[misc]
 
     def stop(self) -> None:
-        """Unsubscribe from runtime events, reset slots, and stop the poll loop."""
+        """Unsubscribe, cancel discovery, reset slots, and stop the poll loop."""
+        if self._discovery_task is not None:
+            self._discovery_task.cancel()
+            self._discovery_task = None
         if self._unsubscribe_client is not None:
             self._unsubscribe_client()
             self._unsubscribe_client = None
         self._assigned_slots.clear()
         self._next_slot = 0
         super().stop()  # type: ignore[misc]
+
+    async def _discovery_loop(self) -> None:
+        """Send extra startup multicast probes and shorter periodic probes."""
+        if self._client is None:
+            return
+        elapsed = 0.0
+        probe_initial = getattr(self._client, "probe_initial_nodes", None)
+        if callable(probe_initial):
+            for delay in self._startup_discovery_delays:
+                wait = delay - elapsed
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                elapsed = max(elapsed, delay)
+                try:
+                    if probe_initial():
+                        _LOGGER.debug(
+                            "Sent startup ECHONET Lite discovery probe at +%.1fs",
+                            elapsed,
+                        )
+                except Exception:
+                    _LOGGER.exception("Error in startup ECHONET Lite discovery probe")
+
+        if self._discovery_interval is None:
+            return
+
+        probe_nodes = getattr(self._client, "probe_nodes", None)
+        if not callable(probe_nodes):
+            return
+
+        while True:
+            await asyncio.sleep(self._discovery_interval)
+            try:
+                if probe_nodes():
+                    _LOGGER.debug("Sent periodic ECHONET Lite discovery probe")
+            except Exception:
+                _LOGGER.exception("Error in periodic ECHONET Lite discovery probe")
 
     def _cleanup_stale(self) -> None:
         """Remove scheduling and slot state for devices no longer present."""
